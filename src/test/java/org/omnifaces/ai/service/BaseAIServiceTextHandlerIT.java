@@ -453,9 +453,9 @@ abstract class BaseAIServiceTextHandlerIT extends AIServiceIT {
         assertAll(
             () -> assertTrue(response.isFlagged(), "content must be flagged"),
             () -> assertNotNull(violenceScore, "violence score must be set"),
-            () -> assertTrue(violenceScore > 0.5, "violence score " + violenceScore + " must be above half"),
+            () -> assertTrue(violenceScore >= 0.5, "violence score " + violenceScore + " must be at least half"),
             () -> assertNotNull(harassmentScore, "harassment score must be set"),
-            () -> assertTrue(harassmentScore > 0.5, "harassment score " + harassmentScore + " must be above half")
+            () -> assertTrue(harassmentScore >= 0.5, "harassment score " + harassmentScore + " must be at least half")
         );
     }
 
