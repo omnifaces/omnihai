@@ -81,7 +81,7 @@ public enum AIProvider {
     /**
      * OpenAI: GPT, GPT mini, GPT nano, etc.
      * <p>
-     * Defaults currently to model {@code gpt-6.1-sol} at endpoint {@code https://api.openai.com/v1}.
+     * Defaults currently to model {@code gpt-6.2-sol} at endpoint {@code https://api.openai.com/v1}.
      *
      * @see OpenAIService
      * @see OpenAITextHandler
@@ -91,7 +91,7 @@ public enum AIProvider {
      * @see <a href="https://developers.openai.com/api/docs/models">Available OpenAI Models</a>
      */
     OPENAI(
-        "OpenAI", OpenAIService.class, true, "gpt-6.1-sol", "https://api.openai.com/v1", OpenAITextHandler.class, OpenAIImageHandler.class,
+        "OpenAI", OpenAIService.class, true, "gpt-6.2-sol", "https://api.openai.com/v1", OpenAITextHandler.class, OpenAIImageHandler.class,
         OpenAIAudioHandler.class
     ),
 
@@ -114,7 +114,7 @@ public enum AIProvider {
     /**
      * Google AI: Gemini Pro, Gemini Flash, Gemini Flash Lite, etc.
      * <p>
-     * Defaults currently to model {@code gemini-3.8-flash} at endpoint {@code https://generativelanguage.googleapis.com/v1beta}.
+     * Defaults currently to model {@code gemini-4-hydrogen} at endpoint {@code https://generativelanguage.googleapis.com/v1beta}.
      *
      * @see GoogleAIService
      * @see GoogleAITextHandler
@@ -125,7 +125,7 @@ public enum AIProvider {
      * @see <a href="https://ai.google.dev/gemini-api/docs/models">Available Google AI Models</a>
      */
     GOOGLE(
-        "Google AI", GoogleAIService.class, true, "gemini-3.8-flash", "https://generativelanguage.googleapis.com/v1beta", GoogleAITextHandler.class,
+        "Google AI", GoogleAIService.class, true, "gemini-4-hydrogen", "https://generativelanguage.googleapis.com/v1beta", GoogleAITextHandler.class,
         GoogleAIImageHandler.class, GoogleAIAudioHandler.class, GoogleAIVideoHandler.class
     ),
 
@@ -184,7 +184,7 @@ public enum AIProvider {
     /**
      * Azure OpenAI: Aggregates a broad range of AI models via a unified OpenAI-compatible API.
      * <p>
-     * Defaults currently to model {@code gpt-6.1-sol} at endpoint {@code https://{org.omnifaces.ai.AZURE_RESOURCE}.openai.azure.com/openai/v1}.
+     * Defaults currently to model {@code gpt-6.2-sol} at endpoint {@code https://{org.omnifaces.ai.AZURE_RESOURCE}.openai.azure.com/openai/v1}.
      *
      * @see AzureAIService
      * @see AzureAITextHandler
@@ -194,7 +194,7 @@ public enum AIProvider {
      * @see <a href="https://ai.azure.com/catalog">Available Azure OpenAI Models</a>
      */
     AZURE(
-        "Azure OpenAI", AzureAIService.class, true, "gpt-6.1-sol", "https://{org.omnifaces.ai.AZURE_RESOURCE}.openai.azure.com/openai/v1",
+        "Azure OpenAI", AzureAIService.class, true, "gpt-6.2-sol", "https://{org.omnifaces.ai.AZURE_RESOURCE}.openai.azure.com/openai/v1",
         AzureAITextHandler.class, OpenAIImageHandler.class
     ),
 
