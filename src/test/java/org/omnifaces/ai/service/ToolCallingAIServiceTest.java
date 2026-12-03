@@ -25,6 +25,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.omnifaces.ai.helper.JsonHelper.parseJson;
+import static org.omnifaces.ai.service.ToolCallingAIService.DEFAULT_MAX_TOOL_CALLS;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
@@ -32,6 +33,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
@@ -45,12 +47,14 @@ import jakarta.json.JsonString;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.omnifaces.ai.AIService;
 import org.omnifaces.ai.DeliberateFailures;
 import org.omnifaces.ai.exception.AIToolIterationException;
 import org.omnifaces.ai.model.ChatInput;
 import org.omnifaces.ai.model.ChatInput.Message.Role;
+import org.omnifaces.ai.model.ChatInput.ToolResult;
 import org.omnifaces.ai.model.ChatOptions;
 import org.omnifaces.ai.tool.AITool;
 import org.omnifaces.ai.tool.AIToolParam;
@@ -195,6 +199,47 @@ class ToolCallingAIServiceTest {
         assertTrue(requests.get(1).getMessage().contains("Do not call it again with the same arguments"), requests.get(1).getMessage());
     }
 
+    /** The tool result of a successful {@code OrderTools_findOrder(orderId=42)} call. */
+    private static final ToolResult FOUND_ORDER = new ToolResult("OrderTools_findOrder", Map.of("orderId", "42"), "order 42 is shipped");
+
+    /**
+     * Every turn carries the outcome of each tool call so far as a tool result, oldest first, so that a provider with a native form for tool results can send
+     * them in that form. With memory as well, as the history carries the message text only.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void chat_carriesEveryToolResultSoFarAlongWithEachTurn(boolean memory) {
+        var agent = withTools(
+            scripted(
+                toolCall("OrderTools_findOrder", "orderId", "42"), toolCall("OrderTools_explode"), toolCall("OrderTools_findOrder", "orderId", "yesterday"),
+                answer("It is shipped.")
+            )
+        );
+
+        agent.chat("Where is order 42?", memory ? ChatOptions.newBuilder().withMemory(50).build() : ChatOptions.DEFAULT);
+
+        assertTrue(requests.get(0).getToolResults().isEmpty());
+        assertEquals(List.of(FOUND_ORDER), requests.get(1).getToolResults());
+        var toolResults = requests.get(3).getToolResults();
+        assertEquals(List.of(FOUND_ORDER, new ToolResult("OrderTools_explode", Map.of(), "Did not complete.")), toolResults.subList(0, 2));
+        assertEquals("OrderTools_findOrder", toolResults.get(2).tool());
+        assertEquals(Map.of("orderId", "yesterday"), toolResults.get(2).arguments());
+        assertTrue(toolResults.get(2).output().startsWith("Rejected: "), toolResults.get(2).output());
+    }
+
+    /**
+     * The asynchronous loop carries the tool results along exactly as the synchronous one does.
+     */
+    @Test
+    void chatAsync_carriesEveryToolResultSoFarAlongWithEachTurn() {
+        var agent = withTools(scripted(toolCall("OrderTools_findOrder", "orderId", "42"), answer("It is shipped.")));
+
+        agent.chatAsync("Where is order 42?").join();
+
+        assertTrue(requests.get(0).getToolResults().isEmpty());
+        assertEquals(List.of(FOUND_ORDER), requests.get(1).getToolResults());
+    }
+
     /**
      * Reaching the cap without an answer is a failure, so the final turn asks for one rather than spending itself on another tool call.
      */
@@ -206,6 +251,7 @@ class ToolCallingAIServiceTest {
         agent.chat("Where is order 42?");
 
         assertTrue(requests.get(1).getMessage().contains("This is your last turn"), requests.get(1).getMessage());
+        assertEquals(List.of(FOUND_ORDER), requests.get(1).getToolResults());
     }
 
     /**
@@ -344,6 +390,49 @@ class ToolCallingAIServiceTest {
 
         assertEquals(new Answer("ZZTOP-9"), agent.chatAsync("Which carrier shipped order 42?", Answer.class).join());
         assertTrue(requests.get(0).getMessage().contains("You called OrderTools_findOrder(orderId=42)"), requests.get(0).getMessage());
+    }
+
+    /**
+     * The call which produces the typed answer relies on the tool results as much as the loop does, so it carries them too: when the AI answers, when the cap
+     * forces the answer, and when memory restates the question.
+     */
+    @ParameterizedTest
+    @CsvSource({ "1,false", DEFAULT_MAX_TOOL_CALLS + ",false", "1,true", DEFAULT_MAX_TOOL_CALLS + ",true" })
+    void chat_withType_carriesTheToolResultsToTheTypedCall(int maxToolCalls, boolean memory) {
+        var wrapped = mock(AIService.class);
+        var remaining = new ArrayList<>(List.of(toolCall("OrderTools_findOrder", "orderId", "42"), answer("done")));
+        when(wrapped.chat(any(ChatInput.class), any(ChatOptions.class))).thenAnswer(invocation -> remaining.remove(0));
+        when(wrapped.chat(any(ChatInput.class), any(ChatOptions.class), eq(Answer.class))).thenAnswer(invocation -> {
+            requests.add(invocation.getArgument(0));
+            return new Answer("ZZTOP-9");
+        });
+        var options = memory ? ChatOptions.newBuilder().withMemory(50).build() : ChatOptions.DEFAULT;
+
+        new ToolCallingAIService(wrapped, ToolRegistry.of(new OrderTools()), maxToolCalls, null).chat("Which carrier shipped order 42?", options, Answer.class);
+
+        assertEquals(List.of(FOUND_ORDER), requests.get(0).getToolResults());
+    }
+
+    /**
+     * The asynchronous typed path carries the tool results to the typed call exactly as the synchronous one does.
+     */
+    @ParameterizedTest
+    @CsvSource({ "1,false", DEFAULT_MAX_TOOL_CALLS + ",false", "1,true", DEFAULT_MAX_TOOL_CALLS + ",true" })
+    void chatAsync_withType_carriesTheToolResultsToTheTypedCall(int maxToolCalls, boolean memory) {
+        var wrapped = mock(AIService.class);
+        var remaining = new ArrayList<>(List.of(toolCall("OrderTools_findOrder", "orderId", "42"), answer("done")));
+        when(wrapped.chatAsync(any(ChatInput.class), any(ChatOptions.class))).thenAnswer(invocation -> completedFuture(remaining.remove(0)));
+        when(wrapped.chatAsync(any(ChatInput.class), any(ChatOptions.class), eq(Answer.class))).thenAnswer(invocation -> {
+            requests.add(invocation.getArgument(0));
+            return completedFuture(new Answer("ZZTOP-9"));
+        });
+        var options = memory ? ChatOptions.newBuilder().withMemory(50).build() : ChatOptions.DEFAULT;
+
+        new ToolCallingAIService(wrapped, ToolRegistry.of(new OrderTools()), maxToolCalls, null)
+            .chatAsync("Which carrier shipped order 42?", options, Answer.class)
+            .join();
+
+        assertEquals(List.of(FOUND_ORDER), requests.get(0).getToolResults());
     }
 
     /**

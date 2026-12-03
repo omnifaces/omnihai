@@ -160,6 +160,11 @@ public class MetaAIService extends OpenAIService {
     }
 
     @Override
+    public boolean supportsOpenAIFunctionCallOutput() {
+        return false;
+    }
+
+    @Override
     public CompletableFuture<String> transcribeAsync(byte[] audio) throws AIException {
         return transcribeMetaAsync(newTranscribeAttachment(audioHandler.buildTranscribeContent(audio)));
     }

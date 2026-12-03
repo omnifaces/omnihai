@@ -185,6 +185,19 @@ public class OpenAIService extends BaseAIService {
         return currentModelVersion.gte(GPT_5_1) && currentModelVersion.lt(GPT_6_1) && !getModelName().toLowerCase(Locale.ROOT).contains("astra");
     }
 
+    /**
+     * Returns whether this OpenAI based service implementation sends {@link org.omnifaces.ai.model.ChatInput#getToolResults()} as {@code function_call} and
+     * {@code function_call_output} items of the {@code responses} API, next to the message text which reports them too. When {@code false}, they reach the
+     * model through the message text only.
+     *
+     * @implNote The default implementation delegates to {@link #supportsOpenAIResponsesApi()}.
+     * @return Whether this OpenAI based service implementation sends tool results as {@code function_call_output} items.
+     * @since 1.7.5
+     */
+    public boolean supportsOpenAIFunctionCallOutput() {
+        return supportsOpenAIResponsesApi();
+    }
+
     @Override
     public boolean supportsStreaming() {
         return supportsOpenAIResponsesApi();

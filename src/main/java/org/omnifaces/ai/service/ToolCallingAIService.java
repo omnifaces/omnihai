@@ -37,6 +37,7 @@ import org.omnifaces.ai.exception.AIException;
 import org.omnifaces.ai.exception.AIToolIterationException;
 import org.omnifaces.ai.model.ChatInput;
 import org.omnifaces.ai.model.ChatInput.Message.Role;
+import org.omnifaces.ai.model.ChatInput.ToolResult;
 import org.omnifaces.ai.model.ChatOptions;
 import org.omnifaces.ai.tool.AITool;
 import org.omnifaces.ai.tool.ToolInvocation;
@@ -53,7 +54,8 @@ import org.omnifaces.ai.tool.ToolRegistry;
  * This rides on structured output rather than on provider-native function calling, so it behaves identically on every provider. The consequences are that the
  * AI calls one tool per turn, that arguments are converted from strings rather than typed on the wire, and that a caller supplied JSON schema on the untyped
  * methods takes precedence: such a chat passes straight through to the wrapped service without any tool calling. The typed methods do run the loop, and spend
- * one further call on producing the type from what the tools returned.
+ * one further call on producing the type from what the tools returned. Every tool result so far also travels along with each call as
+ * {@link ChatInput#getToolResults()}, so that a provider whose API has a native form for tool results can send them in that form as well.
  * <p>
  * The synchronous {@code chat} methods invoke the tools on the calling thread, so they observe its transaction, scope and security context. The asynchronous
  * ones invoke them on whichever thread completes the provider call, where none of that is in scope; use the synchronous ones for tools which touch a database
@@ -339,7 +341,7 @@ public class ToolCallingAIService extends AIServiceWrapper {
             return turn;
         }
 
-        return attach(ChatInput.newBuilder().message(isQuestionRemembered(input, options) ? TYPED_ANSWER_PROMPT : input.getMessage()), input, options).build();
+        return attach(newTurn(isQuestionRemembered(input, options) ? TYPED_ANSWER_PROMPT : input.getMessage(), turn), input, options).build();
     }
 
     private static boolean isQuestionRemembered(ChatInput input, ChatOptions options) {
@@ -417,23 +419,27 @@ public class ToolCallingAIService extends AIServiceWrapper {
 
     private ChatInput toToolResult(String tool, Map<String, String> arguments, ChatInput input, ChatInput turn, ChatOptions options, boolean lastTurn) {
         String message;
+        String output;
 
         try {
             var result = registry.invoke(tool, arguments);
             notifyObserver(new ToolInvocation(tool, arguments, result, null));
             message = "You called " + tool + toSignature(arguments) + " and it returned: " + result
                 + "\nDo not call it again with the same arguments. Answer the question now if this is enough, otherwise call another tool.";
+            output = String.valueOf(result);
         }
         catch (IllegalArgumentException e) {
             notifyObserver(new ToolInvocation(tool, arguments, null, e));
             // Only ever echoes what the AI itself supplied, so it can be quoted back to it verbatim.
             message = "You called " + tool + toSignature(arguments) + " and it was rejected: " + e.getMessage() + "\nCorrect the arguments and try again.";
+            output = "Rejected: " + e.getMessage();
         }
         catch (ToolInvocationException e) {
             notifyObserver(new ToolInvocation(tool, arguments, null, e));
             logger.log(WARNING, e, () -> "The tool " + tool + " threw, reporting it to the AI without its detail.");
             message = "You called " + tool + toSignature(arguments) + " and it did not complete."
                 + "\nThis may be temporary, so you may try it once more, otherwise answer without it.";
+            output = "Did not complete.";
         }
 
         if (lastTurn) {
@@ -441,7 +447,17 @@ public class ToolCallingAIService extends AIServiceWrapper {
         }
 
         // Without memory the wrapped service sees each turn in isolation, so the exchange so far has to travel along in the message itself.
-        return attach(ChatInput.newBuilder().message(options.hasMemory() ? message : turn.getMessage() + "\n\n" + message), input, options).build();
+        var next = newTurn(options.hasMemory() ? message : turn.getMessage() + "\n\n" + message, turn);
+        return attach(next.toolResult(new ToolResult(tool, arguments, output)), input, options).build();
+    }
+
+    /**
+     * Starts the next turn with the given message, carrying the tool results of the given turn along.
+     */
+    private static ChatInput.Builder newTurn(String message, ChatInput turn) {
+        var builder = ChatInput.newBuilder().message(message);
+        turn.getToolResults().forEach(builder::toolResult);
+        return builder;
     }
 
     private static String toSignature(Map<String, String> arguments) {

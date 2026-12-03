@@ -83,6 +83,7 @@ public class OpenAITextHandler extends DefaultAITextHandler {
             buildChatPayloadSystemPromptWithResponsesApi(service, payload, systemPromptOptions);
             buildChatPayloadHistoryMessagesWithResponsesApi(service, messages, input);
             buildChatPayloadUserContentWithResponsesApi(service, messages, input, options);
+            buildChatPayloadToolResultsWithResponsesApi(service, messages, input);
             payload.add("input", messages);
             buildChatPayloadGenerationConfigWithResponsesApi(service, payload, options, streaming);
         }
@@ -288,6 +289,46 @@ public class OpenAITextHandler extends DefaultAITextHandler {
      */
     protected void buildChatPayloadUserContentWithResponsesApi(AIService service, JsonArrayBuilder messages, ChatInput input, ChatOptions options) {
         addUserContent(service, messages, input, options, file -> getFileUploadMetadata(service, file), true);
+    }
+
+    /**
+     * Add the tool results as {@code function_call} and {@code function_call_output} item pairs to the input array for Responses API, if
+     * {@link OpenAIService#supportsOpenAIFunctionCallOutput()}. Each pair gets a call id of its own, as the tool calls were made through the message text
+     * rather than through native function calling.
+     *
+     * @param service The visiting AI service.
+     * @param messages The input array builder.
+     * @param input The chat input.
+     * @since 1.7.5
+     * @see ChatInput#getToolResults()
+     */
+    protected void buildChatPayloadToolResultsWithResponsesApi(AIService service, JsonArrayBuilder messages, ChatInput input) {
+        if (!supportsFunctionCallOutput(service)) {
+            return;
+        }
+
+        var toolResults = input.getToolResults();
+
+        for (var i = 0; i < toolResults.size(); i++) {
+            var toolResult = toolResults.get(i);
+            var callId = "call_" + (i + 1);
+            var arguments = Json.createObjectBuilder();
+            toolResult.arguments().forEach(arguments::add);
+
+            messages.add(
+                Json.createObjectBuilder()
+                    .add("type", "function_call")
+                    .add("call_id", callId)
+                    .add("name", toolResult.tool())
+                    .add("arguments", arguments.build().toString())
+            );
+            messages.add(
+                Json.createObjectBuilder()
+                    .add("type", "function_call_output")
+                    .add("call_id", callId)
+                    .add("output", toolResult.output())
+            );
+        }
     }
 
     /**
@@ -696,6 +737,10 @@ public class OpenAITextHandler extends DefaultAITextHandler {
 
     private static boolean supportsResponsesApi(AIService service) {
         return service instanceof OpenAIService openai && openai.supportsOpenAIResponsesApi();
+    }
+
+    private static boolean supportsFunctionCallOutput(AIService service) {
+        return service instanceof OpenAIService openai && openai.supportsOpenAIFunctionCallOutput();
     }
 
     private static boolean supportsFilesApi(AIService service) {

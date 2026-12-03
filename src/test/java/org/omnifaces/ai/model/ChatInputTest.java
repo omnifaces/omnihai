@@ -35,6 +35,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -46,6 +47,7 @@ import org.omnifaces.ai.mime.MimeType;
 import org.omnifaces.ai.model.ChatInput.Attachment;
 import org.omnifaces.ai.model.ChatInput.Message;
 import org.omnifaces.ai.model.ChatInput.Message.Role;
+import org.omnifaces.ai.model.ChatInput.ToolResult;
 
 class ChatInputTest {
 
@@ -298,6 +300,64 @@ class ChatInputTest {
     }
 
     // =================================================================================================================
+    // Tool results
+    // =================================================================================================================
+
+    private static final ToolResult FOUND_ORDER = new ToolResult("findOrder", Map.of("orderId", "42"), "Order 42 is shipped.");
+    private static final ToolResult FOUND_CUSTOMER = new ToolResult("findCustomer", Map.of("customerId", "7"), "Customer 7 is Bob.");
+
+    @Test
+    void builder_defaultToolResults_isEmpty() {
+        assertTrue(ChatInput.newBuilder().message("Test").build().getToolResults().isEmpty());
+    }
+
+    @Test
+    void builder_toolResult_keepsTheOrderTheyWereAddedIn() {
+        var input = ChatInput.newBuilder().message("Test").toolResult(FOUND_ORDER).toolResult(FOUND_CUSTOMER).build();
+
+        assertEquals(List.of(FOUND_ORDER, FOUND_CUSTOMER), input.getToolResults());
+        assertThrows(UnsupportedOperationException.class, () -> input.getToolResults().add(FOUND_ORDER));
+    }
+
+    @Test
+    void withHistory_preservesToolResults() {
+        var input = ChatInput.newBuilder().message("Test").toolResult(FOUND_ORDER).build();
+
+        assertEquals(List.of(FOUND_ORDER), input.withHistory(List.of(new Message(Role.USER, "Hi", emptyList()))).getToolResults());
+    }
+
+    /**
+     * The arguments are a copy in the order the AI supplied them, so that a caller changing its own map afterwards does not change the record.
+     */
+    @Test
+    void toolResult_copiesTheArgumentsInTheirOrder() {
+        var arguments = new LinkedHashMap<String, String>();
+        arguments.put("to", "2026-12-31");
+        arguments.put("from", "2026-01-01");
+
+        var toolResult = new ToolResult("findOrdersBetween", arguments, "None.");
+        arguments.put("extra", "ignored");
+
+        assertEquals(List.of("to", "from"), List.copyOf(toolResult.arguments().keySet()));
+        assertThrows(UnsupportedOperationException.class, () -> toolResult.arguments().put("other", "value"));
+    }
+
+    @Test
+    void toolResult_invalidComponents_throwException() {
+        assertThrows(IllegalArgumentException.class, () -> new ToolResult(" ", Map.of(), "output"));
+        assertThrows(NullPointerException.class, () -> new ToolResult("tool", null, "output"));
+        assertThrows(NullPointerException.class, () -> new ToolResult("tool", Map.of(), null));
+
+        var nullValue = new HashMap<String, String>();
+        nullValue.put("orderId", null);
+        assertThrows(NullPointerException.class, () -> new ToolResult("tool", nullValue, "output"));
+
+        var nullName = new HashMap<String, String>();
+        nullName.put(null, "42");
+        assertThrows(NullPointerException.class, () -> new ToolResult("tool", nullName, "output"));
+    }
+
+    // =================================================================================================================
     // Attachment record tests
     // =================================================================================================================
 
@@ -345,6 +405,7 @@ class ChatInputTest {
         var original = ChatInput.newBuilder()
             .message("Test with attachments")
             .attach(PNG_BYTES, PDF_BYTES)
+            .toolResult(FOUND_ORDER)
             .build();
 
         var baos = new ByteArrayOutputStream();
@@ -359,6 +420,7 @@ class ChatInputTest {
             assertEquals(original.getMessage(), deserialized.getMessage());
             assertEquals(original.getImages().size(), deserialized.getImages().size());
             assertEquals(original.getFiles().size(), deserialized.getFiles().size());
+            assertEquals(original.getToolResults(), deserialized.getToolResults());
         }
     }
 

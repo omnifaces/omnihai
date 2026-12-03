@@ -26,6 +26,7 @@ import static org.mockito.Mockito.when;
 import static org.omnifaces.ai.AIProvider.AZURE;
 import static org.omnifaces.ai.AIProvider.META;
 import static org.omnifaces.ai.AIProvider.OPENAI;
+import static org.omnifaces.ai.AIProvider.XAI;
 import static org.omnifaces.ai.helper.JsonHelper.parseJson;
 
 import java.awt.image.BufferedImage;
@@ -34,6 +35,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import javax.imageio.ImageIO;
 
@@ -50,6 +52,7 @@ import org.omnifaces.ai.exception.AITokenLimitExceededException;
 import org.omnifaces.ai.mime.MimeType;
 import org.omnifaces.ai.model.ChatInput;
 import org.omnifaces.ai.model.ChatInput.Message.Role;
+import org.omnifaces.ai.model.ChatInput.ToolResult;
 import org.omnifaces.ai.model.ChatInput.UploadedFile;
 import org.omnifaces.ai.model.ChatOptions;
 import org.omnifaces.ai.model.ChatOptions.Location;
@@ -169,6 +172,67 @@ class OpenAITextHandlerTest {
         var payload = webSearchPayload(newService(META, "muse-spark-1.2"), Location.GLOBAL);
 
         assertFalse(payload.containsKey("instructions"));
+    }
+
+    // =================================================================================================================
+    // Tool results
+    // =================================================================================================================
+
+    private static final ChatInput WITH_TOOL_RESULTS = ChatInput.newBuilder()
+        .message("Who placed order 42?")
+        .toolResult(new ToolResult("findOrder", Map.of("orderId", "42"), "Order 42 is for customer 7."))
+        .toolResult(new ToolResult("findCustomer", Map.of("customerId", "7"), "Customer 7 is Bob."))
+        .build();
+
+    /**
+     * Each tool result follows the user message as a {@code function_call} and {@code function_call_output} pair sharing a call id of its own, as the
+     * {@code responses} API pairs an output with its call by that id.
+     */
+    @Test
+    void buildChatPayload_toolResults_followTheUserMessageAsFunctionCallPairs() {
+        var items = handler.buildChatPayload(newService(OPENAI, "gpt-6.2-sol"), WITH_TOOL_RESULTS, ChatOptions.DEFAULT, false).getJsonArray("input");
+
+        assertEquals(5, items.size());
+        assertEquals("user", items.getJsonObject(0).getString("role"));
+        assertFunctionCallPair(items.getJsonObject(1), items.getJsonObject(2), "call_1", "findOrder", "{\"orderId\":\"42\"}", "Order 42 is for customer 7.");
+        assertFunctionCallPair(items.getJsonObject(3), items.getJsonObject(4), "call_2", "findCustomer", "{\"customerId\":\"7\"}", "Customer 7 is Bob.");
+    }
+
+    private static void assertFunctionCallPair(JsonObject call, JsonObject output, String callId, String name, String arguments, String result) {
+        assertEquals("function_call", call.getString("type"));
+        assertEquals(callId, call.getString("call_id"));
+        assertEquals(name, call.getString("name"));
+        assertEquals(arguments, call.getString("arguments"));
+        assertEquals("function_call_output", output.getString("type"));
+        assertEquals(callId, output.getString("call_id"));
+        assertEquals(result, output.getString("output"));
+    }
+
+    @Test
+    void buildChatPayload_toolResults_reachAzureAsFunctionCallPairs() {
+        var service = AIConfig.of(AZURE, "test-api-key").withModel("gpt-6.2-sol").withProperty(AzureAIService.OPTION_AZURE_RESOURCE, "my-resource")
+            .createService();
+
+        assertEquals(5, handler.buildChatPayload(service, WITH_TOOL_RESULTS, ChatOptions.DEFAULT, false).getJsonArray("input").size());
+    }
+
+    /**
+     * A provider which does not take {@code function_call_output} items gets the tool results through the message text only.
+     */
+    @Test
+    void buildChatPayload_toolResults_leftToTheMessageTextWhereFunctionCallOutputIsNotSupported() {
+        assertEquals(
+            1, handler.buildChatPayload(newService(META, "muse-spark-1.3"), WITH_TOOL_RESULTS, ChatOptions.DEFAULT, false).getJsonArray("input").size()
+        );
+        assertEquals(1, handler.buildChatPayload(newService(XAI, "grok-4.7"), WITH_TOOL_RESULTS, ChatOptions.DEFAULT, false).getJsonArray("input").size());
+    }
+
+    @Test
+    void buildChatPayload_toolResults_leftToTheMessageTextOnTheChatCompletionsApi() {
+        var messages = handler.buildChatPayload(newService(OPENAI, "gpt-3.5-turbo"), WITH_TOOL_RESULTS, ChatOptions.DEFAULT, false).getJsonArray("messages");
+
+        assertEquals(1, messages.size());
+        assertEquals("user", messages.getJsonObject(0).getString("role"));
     }
 
     // =================================================================================================================

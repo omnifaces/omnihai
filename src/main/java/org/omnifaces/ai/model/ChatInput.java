@@ -15,6 +15,7 @@ package org.omnifaces.ai.model;
 import static java.util.Collections.emptyList;
 import static java.util.Collections.emptyMap;
 import static java.util.Collections.unmodifiableList;
+import static java.util.Collections.unmodifiableMap;
 import static java.util.Objects.requireNonNull;
 import static java.util.stream.Collectors.toUnmodifiableMap;
 import static org.omnifaces.ai.helper.ImageHelper.isSupportedAsImageAttachment;
@@ -33,6 +34,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -125,6 +127,36 @@ public class ChatInput implements Serializable {
          */
         public UploadedFile(String id, MimeType mimeType) {
             this(id, mimeType, null);
+        }
+
+    }
+
+    /**
+     * Represents the outcome of a tool call which the AI made earlier while answering the same question.
+     *
+     * @param tool The name of the tool which was called.
+     * @param arguments The arguments the AI supplied, by parameter name, in the order the AI supplied them.
+     * @param output What the tool call produced, as reported back to the AI.
+     * @since 1.7.5
+     * @see ChatInput#getToolResults()
+     */
+    public final record ToolResult(String tool, Map<String, String> arguments, String output) implements Serializable {
+
+        /**
+         * Validates the record components.
+         *
+         * @param tool The name of the tool which was called, may not be blank.
+         * @param arguments The arguments the AI supplied, may not be null nor hold a null name or value.
+         * @param output What the tool call produced, may not be null.
+         */
+        public ToolResult {
+            requireNonBlank(tool, "tool");
+            arguments = unmodifiableMap(new LinkedHashMap<>(requireNonNull(arguments, "arguments")));
+            arguments.forEach((name, value) -> {
+                requireNonNull(name, "argument name");
+                requireNonNull(value, "argument value");
+            });
+            requireNonNull(output, "output");
         }
 
     }
@@ -412,16 +444,19 @@ public class ChatInput implements Serializable {
     private final List<Attachment> files;
     /** The conversation history. */
     private final List<Message> history;
+    /** The tool results. */
+    private final List<ToolResult> toolResults;
 
     private ChatInput(Builder builder) {
-        this(builder.message, builder.images, builder.files, emptyList());
+        this(builder.message, builder.images, builder.files, emptyList(), builder.toolResults);
     }
 
-    private ChatInput(String message, List<Attachment> images, List<Attachment> files, List<Message> history) {
+    private ChatInput(String message, List<Attachment> images, List<Attachment> files, List<Message> history, List<ToolResult> toolResults) {
         this.message = message;
         this.images = unmodifiableList(images);
         this.files = unmodifiableList(files);
         this.history = history;
+        this.toolResults = unmodifiableList(toolResults);
     }
 
     /**
@@ -461,15 +496,28 @@ public class ChatInput implements Serializable {
     }
 
     /**
+     * Gets the outcomes of the tool calls which the AI made earlier while answering the same question, oldest first.
+     * <p>
+     * The message text already reports them, so a provider may ignore them. A provider whose API has a native form for tool results may send them in that form
+     * as well.
+     *
+     * @return An unmodifiable list of tool results, or an empty list if there are none.
+     * @since 1.7.5
+     */
+    public List<ToolResult> getToolResults() {
+        return toolResults;
+    }
+
+    /**
      * Returns a copy of this input with the specified conversation history.
      * <p>
      * This is used to include prior messages in the AI request payload for multi-turn conversations.
      *
      * @param history The conversation history to include.
-     * @return A new {@code ChatInput} containing the same message, images, and files, but with the given history.
+     * @return A new {@code ChatInput} containing the same message, images, files, and tool results, but with the given history.
      */
     public ChatInput withHistory(List<Message> history) {
-        return new ChatInput(message, images, files, unmodifiableList(history));
+        return new ChatInput(message, images, files, unmodifiableList(history), toolResults);
     }
 
     /**
@@ -499,6 +547,7 @@ public class ChatInput implements Serializable {
         private String message;
         private List<Attachment> images = new ArrayList<>();
         private List<Attachment> files = new ArrayList<>();
+        private List<ToolResult> toolResults = new ArrayList<>();
 
         private Builder() {
         }
@@ -573,6 +622,22 @@ public class ChatInput implements Serializable {
                 (isSupportedAsImageAttachment(attachment.mimeType()) ? images : files).add(attachment);
             }
 
+            return this;
+        }
+
+        /**
+         * Adds the outcomes of tool calls which the AI made earlier while answering the same question, oldest first.
+         * <p>
+         * The message must report them as well, as only a provider whose API has a native form for tool results reads them, and every other provider ignores
+         * them.
+         *
+         * @param toolResults The tool results to add.
+         * @return This builder instance for chaining.
+         * @since 1.7.5
+         * @see ChatInput#getToolResults()
+         */
+        public Builder toolResult(ToolResult... toolResults) {
+            this.toolResults.addAll(List.of(toolResults));
             return this;
         }
 

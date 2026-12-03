@@ -113,6 +113,11 @@ public class XAIService extends OpenAIService {
         return false;
     }
 
+    @Override
+    public boolean supportsOpenAIFunctionCallOutput() {
+        return false;
+    }
+
     /**
      * Returns {@code videos/generations}.
      */
